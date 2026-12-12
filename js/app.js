@@ -719,33 +719,32 @@ function answerLocal(q){
   // 지식 베이스
   if(window.KB){ const scored=KB.map(e=>({e,s:kbScore(raw,e)})).filter(x=>x.s>0).sort((a,b)=>b.s-a.s); if(scored.length){ const top=scored[0].e; const extra=scored.slice(1,3).filter(x=>x.s>=2).map(x=>`<a href="#" data-ask="${x.e.t}">${x.e.t}</a>`); return {html:`<b>📌 ${top.t}</b><br>${top.a}${top.ch?chapterLink(top.ch):''}${extra.length?'<br><small>관련: '+extra.join(' · ')+'</small>':''}`}; } }
   // 현재 장 내용 검색
-  if(window.CH){ const toks=words.filter(w=>w.length>=2); const hits=[]; CH.sections.forEach(s=>{ const text=stripHtml((s.title||'')+' '+(s.html||'')+' '+(s.after||'')+' '+(s.items||[]).map(i=>(i.es||i.front||i[0]||'')+' '+(i.ko||i.back||i[1]||'')).join(' ')+' '+(s.rows||[]).map(r=>r.join(' ')).join(' ')); const nt=strip(text.toLowerCase()); const sc=toks.filter(t=>nt.includes(t)).length; if(sc) hits.push({s,sc,text}); }); hits.sort((a,b)=>b.sc-a.sc); if(hits.length){ const h=hits[0]; const idx=strip(h.text.toLowerCase()).indexOf(toks.find(t=>strip(h.text.toLowerCase()).includes(t))||''); const snip=h.text.slice(Math.max(0,idx-60), idx+160).replace(/\s+/g,' '); return {html:`이 장의 <b>"${h.s.title||'학습 내용'}"</b> 부분에 관련 내용이 있어요:<br><small>…${snip}…</small><br>학습 탭에서 해당 섹션을 확인해 보세요.`}; } }
+  if(window.CH){ const toks=words.filter(w=>w.length>=2); const hits=[]; CH.sections.forEach(s=>{ const text=stripHtml((s.title||'')+' '+(s.html||'')+' '+(s.after||'')+' '+(s.items||[]).map(i=>(i.es||i.front||i[0]||'')+' '+(i.ko||i.back||i[1]||'')).join(' ')+' '+(s.rows||[]).map(r=>r.join(' ')).join(' ')); const nt=strip(text.toLowerCase()); const sc=toks.filter(t=>nt.includes(t)).length; if(sc) hits.push({s,sc,text}); }); hits.sort((a,b)=>b.sc-a.sc); if(hits.length){ const h=hits[0]; const idx=strip(h.text.toLowerCase()).indexOf(toks.find(t=>strip(h.text.toLowerCase()).includes(t))||''); const snip=h.text.slice(Math.max(0,idx-60), idx+160).replace(/\s+/g,' '); return {html:`이 장의 <b>"${h.s.title||'학습 내용'}"</b> 부분에 관련 내용이 있어요:<br><small>…${snip}…</small><br>학습 탭에서 해당 섹션을 확인해 보세요.`,weak:1}; } }
   return null;
 }
+const AI_URL='https://dainedu-chat.buyeon-hwang.workers.dev'; const AI_HIST=[];
 async function answerAI(q, local){
-  const key=localStorage.getItem('dbsg_ai_key'); if(!key) return null;
-  const model=localStorage.getItem('dbsg_ai_model')||'gemini-2.0-flash';
   const chap=window.CH?`현재 학습자가 보고 있는 장: ${document.title}`:'학습자는 목차 페이지에 있음';
-  const sys=`너는 다인에듀(Dain Edu)의 스페인어 강사 '후안샘'의 AI 조교 '후안샘 봇'이다. 한국인 성인 초급 학습자에게 기초 스페인어 문법을 한국어로 친절하고 간결하게 설명한다. 스페인어 예문은 반드시 포함하고, 예문 뒤에 한국어 뜻을 괄호로 붙인다. 스페인 표준 용법을 기본으로 하되 중남미 용법 차이가 있으면 짧게 덧붙인다. 답은 300자 내외, 필요하면 표 대신 줄바꿈 목록을 사용한다. 문법 외 질문(정치·의학 등)은 정중히 사양하고 스페인어 학습으로 돌아온다. ${chap}.${local?' 사이트 내장 자료 참고: '+stripHtml(local.html).slice(0,800):''}`;
-  const url=`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`;
-  const body={system_instruction:{parts:[{text:sys}]},contents:[{role:'user',parts:[{text:q}]}],generationConfig:{temperature:0.4,maxOutputTokens:700}};
-  const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-  if(!r.ok){ const t=await r.text(); throw new Error('API '+r.status+': '+t.slice(0,120)); }
-  const j=await r.json(); const txt=j.candidates?.[0]?.content?.parts?.map(p=>p.text).join('')||''; if(!txt) throw new Error('빈 응답');
-  // 간단한 마크다운 → HTML
-  let h=txt.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/`(.+?)`/g,'<span class="es">$1</span>').replace(/^[-*] (.*)$/gm,'• $1').replace(/\n/g,'<br>');
+  const ctx=chap+(local?' | 사이트 내장 자료: '+stripHtml(local.html).slice(0,800):'');
+  const persona="너의 이름은 '후안샘 봇'. 다인에듀 스페인어 강사 '후안샘'의 AI 조교로, 교재 「기초 스페인어 문법」을 공부하는 한국인 초급 학습자에게 한국어로 친절하고 간결하게(300자 내외) 설명한다. 스페인어 예문 뒤에는 한국어 뜻을 괄호로 붙이고, 스페인 표준 용법을 기본으로 중남미 차이는 짧게 덧붙인다.";
+  AI_HIST.push({role:'user',content:q});
+  const r=await fetch(AI_URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({site:location.pathname.split('/')[1]||'',cat:'es',lang:'es',uiLang:'ko',name:'기초 스페인어 문법',title:document.title,persona,page:ctx,messages:AI_HIST.slice(-10)})});
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok||!j.reply){ AI_HIST.pop(); throw new Error(j.reply||('서버 '+r.status)); }
+  AI_HIST.push({role:'assistant',content:j.reply});
+  let h=j.reply.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/`(.+?)`/g,'<span class="es">$1</span>').replace(/^[-*] (.*)$/gm,'• $1').replace(/\n/g,'<br>');
   return {html:h+'<br><small style="opacity:.6">🤖 AI 답변 — 교재 내용과 다르면 교재를 우선하세요.</small>'};
 }
 function initChat(){
   if($('.chatfab')) return;
   const fab=el('button','chatfab','<span class="dot"></span>💬 후안샘 봇'); document.body.appendChild(fab);
-  const win=el('div','chatwin'); win.innerHTML=`<div class="chathead"><div class="av">🧑‍🏫</div><div><b>후안샘 봇</b><small>기초 스페인어 문법 도우미 · 24시간 질문 OK</small></div><span class="spacer"></span><button class="cset" title="AI 연결 설정">⚙</button><button class="cclose" title="닫기">✕</button></div>
+  const win=el('div','chatwin'); win.innerHTML=`<div class="chathead"><div class="av">🧑‍🏫</div><div><b>후안샘 봇</b><small>기초 스페인어 문법 도우미 · 24시간 질문 OK</small></div><span class="spacer"></span><button class="cclose" title="닫기">✕</button></div>
   <div class="chatset"><b>🤖 AI 모드 (선택)</b><br>기본은 교재 지식 베이스로 답하는 오프라인 모드입니다. Google AI Studio의 무료 Gemini API 키를 넣으면 어떤 질문이든 AI가 답합니다. 키는 이 브라우저에만 저장됩니다.<input type="password" class="ckey" placeholder="Gemini API 키 (AIza…)"><input type="text" class="cmodel" placeholder="모델 (기본 gemini-2.0-flash)"><div class="row"><button class="btn p csave">저장</button><button class="btn s cdel">키 삭제</button><a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener" style="font-size:12px;font-weight:800;color:var(--blue)">키 발급받기 ↗</a></div></div>
   <div class="chatlog"></div><div class="chatsug"></div><div class="chatin"><input type="text" placeholder="예: ser와 estar 차이 / tener 과거 / 3:45 / 1234"><button>전송</button></div>`;
   document.body.appendChild(win);
   const log=$('.chatlog',win), inp=$('.chatin input',win), send=$('.chatin button',win), sug=$('.chatsug',win), set=$('.chatset',win);
   const add=(html,who)=>{ const m=el('div','msg '+who,html); log.appendChild(m); bindSpk(m); $$('[data-ask]',m).forEach(a=>a.onclick=e=>{e.preventDefault(); ask(a.dataset.ask);}); log.scrollTop=log.scrollHeight; return m; };
-  const greet=()=>{ const name=window.CH?document.title.split(' — ')[0]:'목차'; add(`¡Hola! 저는 <b>후안샘 봇</b>이에요 👋<br>지금 <b>${name}</b>을(를) 보고 계시네요. 문법 질문, 동사 변화표(예: "tener 과거"), 숫자·시간 변환(예: "1234", "3:45")을 바로 도와드릴게요.${localStorage.getItem('dbsg_ai_key')?'<br><small>🤖 AI 모드 켜짐</small>':'<br><small>⚙ 버튼에서 Gemini 키를 넣으면 AI 모드로 더 자유롭게 대화할 수 있어요.</small>'}`,'bot'); };
+  const greet=()=>{ const name=window.CH?document.title.split(' — ')[0]:'목차'; add(`¡Hola! 저는 <b>후안샘 봇</b>이에요 👋<br>지금 <b>${name}</b>을(를) 보고 계시네요. 문법 질문, 동사 변화표(예: "tener 과거"), 숫자·시간 변환(예: "1234", "3:45")을 바로 도와드릴게요.<br><small>🤖 교재에 없는 질문도 AI가 답해 드려요.</small>`,'bot'); };
   const SUG=window.CH?[`이 장 핵심 요약`,'ser와 estar 차이','por와 para 차이','tener 현재','3:45 스페인어로','어떻게 공부해야 해요?']:['어디서부터 시작해요?','ser와 estar 차이','과거 vs 불완료','명령형 만드는 법','숫자 2026','7:30 스페인어로'];
   SUG.forEach(s=>{ const b=el('button',null,s); b.onclick=()=>ask(s); sug.appendChild(b); });
   async function ask(q){ if(!q.trim()) return; add(q.replace(/</g,'&lt;'),'user'); inp.value=''; const typing=add('<span></span><span></span><span></span>','bot typing');
@@ -753,14 +752,17 @@ function initChat(){
     if(/이 장 핵심 요약|요약/.test(q)&&window.CH){ const secs=CH.sections.filter(s=>s.title).slice(0,8).map(s=>`• ${s.title}`).join('<br>'); local={html:`<b>${document.title.split(' — ')[0]} 핵심</b><br>${esify(CH.intro||'')}<br><br><b>학습 내용</b><br>${secs}<br><br>연습문제 ${CH.exercises.length}개 — 모두 초록색으로 만들면 이 장 완료!`}; }
     else local=answerLocal(q);
     let out=null;
-    try{ out=await answerAI(q, local); }catch(e){ console.warn(e); if(localStorage.getItem('dbsg_ai_key')) toast('AI 응답 실패: '+e.message.slice(0,60)); }
+    const forceAI=q.startsWith('🤖 ');
+    if(forceAI) q=q.slice(2).trim();
+    if(!local||local.weak||forceAI){ try{ out=await answerAI(q, local); }catch(e){ console.warn(e); toast('AI 응답 실패: '+String(e.message).slice(0,60)); } }
+    else local={html:local.html+`<br><a href="#" data-ask="🤖 ${q.replace(/"/g,'&quot;')}">🤖 AI에게 더 자세히 묻기</a>`};
     typing.remove();
     if(out) add(out.html,'bot'); else if(local) add(local.html,'bot');
-    else add(`음, 그 질문은 제 교재 지식에 없네요 🤔<br>이렇게 물어보세요:<br>• 문법 주제: "현재완료 용법", "qué cuál 차이"<br>• 동사: "poder 미래", "ir 명령형"<br>• 숫자/시간: "15000", "9:15"<br><br>⚙ 설정에서 Gemini API 키를 넣으면 어떤 질문이든 AI가 답해 드려요.`,'bot'); }
+    else add(`음, 그 질문은 제 교재 지식에 없네요 🤔<br>이렇게 물어보세요:<br>• 문법 주제: "현재완료 용법", "qué cuál 차이"<br>• 동사: "poder 미래", "ir 명령형"<br>• 숫자/시간: "15000", "9:15"`,'bot'); }
   send.onclick=()=>ask(inp.value); inp.onkeydown=e=>{ if(e.key==='Enter') ask(inp.value); };
   fab.onclick=()=>{ win.classList.toggle('open'); if(win.classList.contains('open')){ if(!log.children.length) greet(); setTimeout(()=>inp.focus(),100); } };
   $('.cclose',win).onclick=()=>win.classList.remove('open');
-  $('.cset',win).onclick=()=>{ set.classList.toggle('open'); $('.ckey',set).value=localStorage.getItem('dbsg_ai_key')||''; $('.cmodel',set).value=localStorage.getItem('dbsg_ai_model')||''; };
+  if($('.cset',win)) $('.cset',win).onclick=()=>{ set.classList.toggle('open'); $('.ckey',set).value=localStorage.getItem('dbsg_ai_key')||''; $('.cmodel',set).value=localStorage.getItem('dbsg_ai_model')||''; };
   $('.csave',set).onclick=()=>{ const k=$('.ckey',set).value.trim(); const m=$('.cmodel',set).value.trim(); if(k) localStorage.setItem('dbsg_ai_key',k); else localStorage.removeItem('dbsg_ai_key'); if(m) localStorage.setItem('dbsg_ai_model',m); else localStorage.removeItem('dbsg_ai_model'); set.classList.remove('open'); add(k?'🤖 AI 모드가 켜졌어요. 이제 무엇이든 물어보세요!':'오프라인 모드로 돌아왔어요.','bot'); };
   $('.cdel',set).onclick=()=>{ localStorage.removeItem('dbsg_ai_key'); $('.ckey',set).value=''; set.classList.remove('open'); add('키를 삭제했어요. 오프라인 모드로 답합니다.','bot'); };
   window.askBot=q=>{ win.classList.add('open'); if(!log.children.length) greet(); ask(q); };
